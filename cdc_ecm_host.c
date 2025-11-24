@@ -186,7 +186,7 @@ static void cdc_ecm_client_task(void *arg)
  * @param[in] transfer Transfer to be cancelled
  * @return esp_err_t
  */
-static esp_err_t cdc_acm_reset_transfer_endpoint(usb_device_handle_t dev_hdl, usb_transfer_t *transfer)
+static esp_err_t cdc_ecm_reset_transfer_endpoint(usb_device_handle_t dev_hdl, usb_transfer_t *transfer)
 {
     assert(dev_hdl);
     assert(transfer);
@@ -306,10 +306,10 @@ static void cdc_ecm_device_remove(cdc_dev_t *cdc_dev)
  * @param[in] vid Vendor ID
  * @param[in] pid Product ID
  * @param[in] timeout_ms Connection timeout [ms]
- * @param[out] dev CDC-ACM device
+ * @param[out] dev CDC-ECM device
  * @return esp_err_t
  */
-static esp_err_t cdc_acm_find_and_open_usb_device(uint16_t vid, uint16_t pid, int timeout_ms, cdc_dev_t **dev)
+static esp_err_t cdc_ecm_find_and_open_usb_device(uint16_t vid, uint16_t pid, int timeout_ms, cdc_dev_t **dev)
 {
     assert(p_cdc_ecm_obj);
     assert(dev);
@@ -412,7 +412,7 @@ esp_err_t cdc_ecm_host_install(const cdc_ecm_host_driver_config_t *driver_config
         .async.callback_arg = NULL};
     ESP_GOTO_ON_ERROR(usb_host_client_register(&client_config, &usb_client), err, TAG, "Failed to register USB host client");
 
-    // Initialize CDC-ACM driver structure
+    // Initialize CDC-ECM driver structure
     SLIST_INIT(&(cdc_ecm_obj->cdc_devices_list));
     cdc_ecm_obj->event_group = event_group;
     cdc_ecm_obj->open_close_mutex = mutex;
@@ -650,7 +650,7 @@ esp_err_t cdc_ecm_host_open(uint16_t vid, uint16_t pid, uint8_t interface_idx, c
     xSemaphoreTake(p_cdc_ecm_obj->open_close_mutex, portMAX_DELAY);
     // Find underlying USB device
     cdc_dev_t *cdc_dev;
-    ret = cdc_acm_find_and_open_usb_device(vid, pid, dev_config->connection_timeout_ms, &cdc_dev);
+    ret = cdc_ecm_find_and_open_usb_device(vid, pid, dev_config->connection_timeout_ms, &cdc_dev);
     if (ESP_OK != ret)
     {
         goto exit;
@@ -802,11 +802,11 @@ esp_err_t cdc_ecm_host_close(cdc_ecm_dev_hdl_t cdc_hdl)
     // Cancel polling of BULK IN and INTERRUPT IN
     if (cdc_dev->data.in_xfer)
     {
-        ESP_ERROR_CHECK(cdc_acm_reset_transfer_endpoint(cdc_dev->dev_hdl, cdc_dev->data.in_xfer));
+        ESP_ERROR_CHECK(cdc_ecm_reset_transfer_endpoint(cdc_dev->dev_hdl, cdc_dev->data.in_xfer));
     }
     if (cdc_dev->notif.xfer != NULL)
     {
-        ESP_ERROR_CHECK(cdc_acm_reset_transfer_endpoint(cdc_dev->dev_hdl, cdc_dev->notif.xfer));
+        ESP_ERROR_CHECK(cdc_ecm_reset_transfer_endpoint(cdc_dev->dev_hdl, cdc_dev->notif.xfer));
     }
 
     // Release all interfaces
@@ -957,7 +957,7 @@ static void in_xfer_cb(usb_transfer_t *transfer)
                 //  if (cdc_dev->notif.cb)
                 //  {
                 //      const cdc_ecm_host_dev_event_data_t serial_state_event = {
-                //          .type = CDC_ACM_HOST_SERIAL_STATE,
+                //          .type = CDC_ECM_HOST_SERIAL_STATE,
                 //          .data.serial_state = cdc_dev->serial_state};
                 //      cdc_dev->notif.cb(&serial_state_event, cdc_dev->cb_arg);
                 //  }
@@ -1144,9 +1144,9 @@ esp_err_t cdc_ecm_host_data_tx_blocking(cdc_ecm_dev_hdl_t cdc_hdl, const uint8_t
     cdc_dev->data.out_xfer->num_bytes = data_len;
     cdc_dev->data.out_xfer->timeout_ms = timeout_ms;
 
-    if (cdc_dev->data.out_xfer->bEndpointAddress != 0x02)
+    if (cdc_dev->data.out_xfer->bEndpointAddress == 0x01)
     {
-        ESP_LOGE(TAG, "Endpoint address is not 0x02");
+        ESP_LOGE(TAG, "Endpoint address is 0x01");
         return ESP_ERR_INVALID_ARG;
     };
 
@@ -1156,7 +1156,7 @@ esp_err_t cdc_ecm_host_data_tx_blocking(cdc_ecm_dev_hdl_t cdc_hdl, const uint8_t
     taken = xSemaphoreTake(transfer_finished_semaphore, pdMS_TO_TICKS(timeout_ms));
     if (!taken)
     {
-        cdc_acm_reset_transfer_endpoint(cdc_dev->dev_hdl, cdc_dev->data.out_xfer); // Resetting the endpoint will cause all in-progress transfers to complete
+        cdc_ecm_reset_transfer_endpoint(cdc_dev->dev_hdl, cdc_dev->data.out_xfer); // Resetting the endpoint will cause all in-progress transfers to complete
         ESP_LOGW(TAG, "TX transfer timeout");
         ret = ESP_ERR_TIMEOUT;
         goto unblock;
@@ -1337,7 +1337,7 @@ esp_err_t cdc_ecm_host_send_custom_request(cdc_ecm_dev_hdl_t cdc_hdl, uint8_t bm
     if (!taken)
     {
         // Transfer was not finished, error in USB LIB. Reset the endpoint
-        cdc_acm_reset_transfer_endpoint(cdc_dev->dev_hdl, cdc_dev->ctrl_transfer);
+        cdc_ecm_reset_transfer_endpoint(cdc_dev->dev_hdl, cdc_dev->ctrl_transfer);
         ret = ESP_ERR_TIMEOUT;
         goto unblock;
     }
@@ -1444,7 +1444,7 @@ static void cdc_ecm_host_device_event_handler(const cdc_ecm_host_dev_event_data_
     switch (event->type)
     {
     case CDC_ECM_HOST_EVENT_ERROR:
-        ESP_LOGE(TAG, "CDC-ACM error has occurred, err_no = %i", event->data.error);
+        ESP_LOGE(TAG, "CDC-ECM error has occurred, err_no = %i", event->data.error);
         break;
     case CDC_ECM_HOST_EVENT_DISCONNECTED:
         ESP_LOGI(TAG, "Device suddenly disconnected");
@@ -1650,9 +1650,14 @@ esp_err_t cdc_ecm_netif_init(cdc_ecm_dev_hdl_t cdc_hdl, cdc_ecm_params_t *params
 
 static bool set_config_cb(const usb_device_desc_t *dev_desc, uint8_t *bConfigurationValue)
 {
-
-    // If the USB device has more than one configuration, set the second configuration
-    if (dev_desc->bNumConfigurations > 1)
+    // If the USB device has 3 configurations, then 1: Vendor, 2: NCM, 3: ECM (chip AX88772D)
+    // If the USB device has 2 configurations, then 1: Vendor, 2: ECM
+    // If there's only one, then we'll hope it's ECM
+    if (dev_desc->bNumConfigurations > 2)
+    {
+        ESP_LOGD(TAG, "USB has %d configurations, setting configuration 3", dev_desc->bNumConfigurations);
+        *bConfigurationValue = 3;
+    } else if (dev_desc->bNumConfigurations > 1)
     {
         ESP_LOGD(TAG, "USB has %d configurations, setting configuration 2", dev_desc->bNumConfigurations);
         *bConfigurationValue = 2;
